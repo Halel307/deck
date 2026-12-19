@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0b0b0b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="S44 MP">
+<title>S44 MP</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<!-- Door: sign in with Discord, then the access list decides. -->
+<section id="gate" class="gate">
+  <div class="gate-card">
+    <img src="icons/logo.png" alt="" class="gate-logo">
+    <div class="brand">SOL 44</div>
+    <div class="label">MUSIC SYSTEM · MOBILE</div>
+
+    <div data-gate="signin">
+      <p class="body">S44 is members only. Sign in with Discord so we can check you're on the list. We only see your Discord name and ID.</p>
+      <button class="pill wide" id="gate-signin">SIGN IN WITH DISCORD</button>
+      <button class="link" id="gate-paste-open">I have a sign-in code</button>
+    </div>
+
+    <div data-gate="checking">
+      <div class="spinner"></div>
+      <p class="body center">Checking the list…</p>
+    </div>
+
+    <div data-gate="denied">
+      <div class="user-chip"><img class="avatar" data-bind="avatar" alt="" onerror="this.style.visibility='hidden'"><div><b data-bind="userName"></b><small data-bind="userHandle"></small></div></div>
+      <p class="body">You're not on the S44 list yet. Send your Discord ID to the admin.</p>
+      <div class="id-box"><span data-bind="userId"></span><button class="pill ghost small" id="gate-copy-id">COPY</button></div>
+      <button class="pill wide" id="gate-retry">CHECK AGAIN</button>
+      <button class="link" id="gate-signout">Use another Discord account</button>
+    </div>
+
+    <div data-gate="offline">
+      <p class="body">Couldn't reach GitHub to read the list. Check your internet connection.</p>
+      <button class="pill wide" id="gate-retry2">TRY AGAIN</button>
+    </div>
+
+    <div data-gate="handoff">
+      <p class="body"><b>One more step.</b> iPhone opened Discord's sign-in outside the S44 home screen app. Copy this code, open S44 from your home screen, tap <i>I have a sign-in code</i> and paste it.</p>
+      <button class="pill wide" id="gate-copy-code">COPY SIGN-IN CODE</button>
+      <button class="link" id="gate-use-here">Or keep using S44 here in Safari</button>
+    </div>
+
+    <div data-gate="paste">
+      <p class="body">Paste the sign-in code you copied.</p>
+      <input class="field" id="gate-code" placeholder="sign-in code" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button class="pill wide" id="gate-code-go">SIGN IN</button>
+      <button class="link" id="gate-paste-back">Back</button>
+    </div>
+
+    <p class="small" id="gate-msg"></p>
+  </div>
+</section>
+
+<main id="app" hidden>
+  <!-- Deck: always on screen, so the player is always visible. -->
+  <header class="deck">
+    <div class="topbar">
+      <img src="icons/logo.png" alt="" class="top-logo">
+      <span class="brand small-brand">SOL 44</span>
+      <span class="spacer"></span>
+      <button class="icon-btn" data-nav="setup" aria-label="Setup">⚙</button>
+    </div>
+    <div class="deck-row">
+      <div class="monitor">
+        <div class="label row"><i class="led" id="led-play"></i>MONITOR</div>
+        <div class="well">
+          <!-- YouTube's player stays here, 200×200, whenever a song is loaded. -->
+          <div id="player-slot"><div id="player"></div><div class="slot-idle"><img src="icons/logo.png" alt=""></div></div>
+        </div>
+      </div>
+      <div class="lcd">
+        <div class="lcd-top"><span id="lcd-state">STOP</span><span id="lcd-counter">TRK --/--</span></div>
+        <div class="lcd-time" id="lcd-time">0:00</div>
+        <div class="lcd-flags">
+          <span id="flag-shuf">SHUF</span><span id="flag-rpt">RPT</span><span id="flag-like">♥</span>
+        </div>
+        <div class="lcd-lyric" id="lcd-lyric"></div>
+      </div>
+    </div>
+    <div class="nowline">
+      <div class="marquee"><b id="now-title">Nothing playing</b><span id="now-artist">Search for a song to start</span></div>
+    </div>
+    <div class="seekrow">
+      <span id="pos">0:00</span>
+      <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
+      <span id="dur">0:00</span>
+    </div>
+    <div class="transport">
+      <button class="key" id="k-shuf" aria-label="Shuffle"><span>⤮</span><small>SHUF</small></button>
+      <button class="key" id="k-prev" aria-label="Previous"><span>⏮</span><small>PREV</small></button>
+      <button class="key play" id="k-play" aria-label="Play or pause"><span id="play-glyph">▶</span><small>PLAY</small></button>
+      <button class="key" id="k-next" aria-label="Next"><span>⏭</span><small>NEXT</small></button>
+      <button class="key" id="k-rpt" aria-label="Repeat"><span>⟳</span><small>RPT</small></button>
+      <button class="key" id="k-like" aria-label="Like"><span>♥</span><small>LIKE</small></button>
+    </div>
+    <div class="hint" id="tap-hint" hidden>iPhone rule: tap the video once to start the sound.</div>
+  </header>
+
+  <div class="pages" id="pages">
+    <section class="page" data-page="home">
+      <div class="pagehead"><div class="label">SOURCE 01 · TUNER</div><h1 id="greeting">HOME</h1></div>
+      <div data-show="hasShared">
+        <h2 class="section">SHARED WITH EVERYONE</h2>
+        <div class="tiles" id="home-shared"></div>
+      </div>
+      <h2 class="section">PRESETS</h2>
+      <div class="tiles" id="home-tiles"></div>
+      <div data-show="hasRepeat">
+        <h2 class="section">ON REPEAT · 30 DAYS</h2>
+        <div class="rows" id="home-repeat"></div>
+      </div>
+      <div data-show="hasRecent">
+        <h2 class="section">RECENTLY PLAYED</h2>
+        <div class="rows" id="home-recent"></div>
+      </div>
+    </section>
+
+    <section class="page" data-page="search">
+      <div class="pagehead"><div class="label">SOURCE 02 · SEEK</div><h1>SEARCH</h1></div>
+      <form class="searchbar" id="search-form">
+        <input class="field" id="search-q" type="search" placeholder="song, artist, link or share code" autocomplete="off" enterkeyhint="search">
+        <button class="pill" type="submit">SEEK</button>
+      </form>
+      <p class="body" id="search-msg"></p>
+      <div class="rows" id="search-rows"></div>
+    </section>
+
+    <section class="page" data-page="library">
+      <div class="pagehead row-between"><div><div class="label">SOURCE 03 · TAPES</div><h1>LIBRARY</h1></div>
+        <button class="pill small" id="new-playlist">+ NEW</button></div>
+      <div class="card">
+        <h3>LOAD A PLAYLIST</h3>
+        <p class="small">A YouTube playlist link, an S44 share code, or a "Play my queue" link.</p>
+        <form class="searchbar" id="load-form">
+          <input class="field" id="load-q" placeholder="paste here" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button class="pill" type="submit" id="load-btn">LOAD</button>
+        </form>
+      </div>
+      <div data-show="hasShared">
+        <h2 class="section">SHARED WITH EVERYONE</h2>
+        <div class="tiles" id="lib-shared"></div>
+      </div>
+      <h2 class="section">SAVED TAPES</h2>
+      <div class="tiles" id="lib-tiles"></div>
+    </section>
+
+    <section class="page" data-page="list">
+      <div class="listhead">
+        <div class="cover well"><img id="list-cover" alt="" onerror="this.style.visibility='hidden'" onload="this.style.visibility=''"><span id="list-glyph">♫</span></div>
+        <div class="listmeta">
+          <div class="label" id="list-label">PLAYLIST</div>
+          <input class="title-edit" id="list-title" maxlength="80" aria-label="Playlist name">
+          <div class="small mono" id="list-sub"></div>
+        </div>
+      </div>
+      <div class="pillrow">
+        <button class="pill" id="list-play">▶ PLAY</button>
+        <button class="pill ghost" id="list-shuffle">⤮ SHUFFLE</button>
+        <button class="pill ghost" id="list-share">SHARE</button>
+        <button class="pill ghost" id="list-save" hidden>SAVE COPY</button>
+        <button class="pill ghost" id="list-erase" hidden>ERASE</button>
+      </div>
+      <p class="body" id="list-empty" hidden>No songs yet. Search, then use ⋯ → Add to playlist.</p>
+      <div class="rows" id="list-rows"></div>
+    </section>
+
+    <section class="page" data-page="queue">
+      <div class="pagehead"><div class="label">SOURCE 04 · PROGRAM</div><h1>QUEUE</h1></div>
+      <div data-show="hasNow">
+        <h2 class="section">NOW PLAYING</h2>
+        <div class="rows" id="queue-now"></div>
+      </div>
+      <div class="row-between">
+        <h2 class="section" id="queue-head">NEXT UP</h2>
+      </div>
+      <div class="pillrow">
+        <button class="pill ghost small" id="queue-clear">CLEAR UPCOMING</button>
+        <button class="pill ghost small" id="queue-share">SHARE QUEUE</button>
+      </div>
+      <p class="body" id="queue-empty">Nothing programmed. Use ⋯ on any song: Play next or Add to queue.</p>
+      <div class="rows" id="queue-rows"></div>
+    </section>
+
+    <section class="page" data-page="lyrics">
+      <div class="pagehead"><div class="label">SOURCE 05 · PROMPTER</div><h1>LYRICS</h1></div>
+      <p class="body" id="lyrics-msg">Play a song to see its lyrics.</p>
+      <div class="lyrics" id="lyrics"></div>
+      <p class="small">Lyrics from LRCLIB.</p>
+    </section>
+
+    <section class="page" data-page="setup">
+      <div class="pagehead"><div class="label">SOURCE 07 · SYSTEM</div><h1>SETUP</h1></div>
+      <div class="card">
+        <div class="code">M1 · ACCOUNT</div>
+        <div class="user-chip"><img class="avatar" data-bind="avatar" alt="" onerror="this.style.visibility='hidden'"><div><b data-bind="userName"></b><small data-bind="userRole"></small></div></div>
+        <button class="pill ghost small" id="setup-signout">SIGN OUT</button>
+      </div>
+      <div class="card">
+        <div class="code">M2 · SEARCH KEY</div>
+        <p class="small" id="key-status"></p>
+        <form class="searchbar" id="key-form">
+          <input class="field" id="key-input" placeholder="your own YouTube API key (optional)" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button class="pill small" type="submit">SAVE</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="code">M3 · ON THIS PHONE</div>
+        <p class="small">Music stops when you leave S44 or lock the phone. That's how YouTube's player works on iPhone.</p>
+        <p class="small">To install: open this page in Safari, tap Share, then Add to Home Screen.</p>
+        <button class="pill ghost small" id="setup-clear-cache">CLEAR SEARCH CACHE</button>
+        <p class="small mono" id="setup-version"></p>
+      </div>
+    </section>
+  </div>
+
+  <nav class="tabbar">
+    <button data-nav="home"><span>⌂</span>HOME</button>
+    <button data-nav="search"><span>⌕</span>SEEK</button>
+    <button data-nav="library"><span>▤</span>LIBRARY</button>
+    <button data-nav="queue"><span>☰</span>QUEUE</button>
+    <button data-nav="lyrics"><span>♪</span>LYRICS</button>
+  </nav>
+</main>
+
+<!-- Song menu -->
+<div class="sheet-bg" id="sheet-bg" hidden></div>
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-head"><b id="sheet-title"></b><small id="sheet-sub"></small></div>
+  <div id="sheet-items"></div>
+  <button class="sheet-item cancel" id="sheet-cancel">Cancel</button>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+</body>
+</html>
