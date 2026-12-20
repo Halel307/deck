@@ -75,6 +75,8 @@
       <img src="icons/logo.png" alt="" class="top-logo">
       <span class="brand small-brand">SOL 44</span>
       <span class="spacer"></span>
+      <button class="icon-btn" data-nav="stats" aria-label="Stats">▥</button>
+      <button class="icon-btn" data-nav="admin" id="admin-btn" aria-label="Admin" hidden>⚿</button>
       <button class="icon-btn" data-nav="setup" aria-label="Setup">⚙</button>
     </div>
     <div class="deck-row">
@@ -89,7 +91,7 @@
         <div class="lcd-top"><span id="lcd-state">STOP</span><span id="lcd-counter">TRK --/--</span></div>
         <div class="lcd-time" id="lcd-time">0:00</div>
         <div class="lcd-flags">
-          <span id="flag-shuf">SHUF</span><span id="flag-rpt">RPT</span><span id="flag-like">♥</span>
+          <span id="flag-shuf">SHUF</span><span id="flag-rpt">RPT</span><span id="flag-like">♥</span><span id="flag-sleep">SLP</span>
         </div>
         <div class="lcd-lyric" id="lcd-lyric"></div>
       </div>
@@ -175,6 +177,7 @@
         <button class="pill ghost" id="list-shuffle">⤮ SHUFFLE</button>
         <button class="pill ghost" id="list-share">SHARE</button>
         <button class="pill ghost" id="list-save" hidden>SAVE COPY</button>
+        <button class="pill ghost" id="list-publish" hidden>PUBLISH</button>
         <button class="pill ghost" id="list-erase" hidden>ERASE</button>
       </div>
       <p class="body" id="list-empty" hidden>No songs yet. Search, then use ⋯ → Add to playlist.</p>
@@ -193,8 +196,10 @@
       <div class="pillrow">
         <button class="pill ghost small" id="queue-clear">CLEAR UPCOMING</button>
         <button class="pill ghost small" id="queue-share">SHARE QUEUE</button>
+        <button class="pill ghost small" id="queue-sleep">SLEEP: OFF</button>
       </div>
       <p class="body" id="queue-empty">Nothing programmed. Use ⋯ on any song: Play next or Add to queue.</p>
+      <p class="small" id="queue-drag-hint" hidden>Hold ≡ and drag to change the order.</p>
       <div class="rows" id="queue-rows"></div>
     </section>
 
@@ -221,11 +226,88 @@
         </form>
       </div>
       <div class="card">
-        <div class="code">M3 · ON THIS PHONE</div>
+        <div class="code">M3 · TRANSFER</div>
+        <p class="small">Move your library between this phone and S44 on your PC. COPY makes one code with your likes, playlists and plays. Paste a code from the other device below. Nothing is ever deleted.</p>
+        <button class="pill small" id="transfer-copy">COPY MY LIBRARY</button>
+        <form class="searchbar" id="transfer-form">
+          <input class="field" id="transfer-in" placeholder="paste a code (S44LIB1:…)" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button class="pill ghost small" type="submit">IMPORT</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="code">M4 · ON THIS PHONE</div>
         <p class="small">Music stops when you leave S44 or lock the phone. That's how YouTube's player works on iPhone.</p>
         <p class="small">To install: open this page in Safari, tap Share, then Add to Home Screen.</p>
         <button class="pill ghost small" id="setup-clear-cache">CLEAR SEARCH CACHE</button>
         <p class="small mono" id="setup-version"></p>
+      </div>
+    </section>
+
+    <section class="page" data-page="stats">
+      <div class="pagehead"><div class="label">SOURCE 06 · METER</div><h1>STATS</h1></div>
+      <div class="chips" id="stats-period">
+        <button data-period="week">WEEK</button><button data-period="month" class="on">30 DAYS</button><button data-period="year">THIS YEAR</button><button data-period="all">ALL</button>
+      </div>
+      <div class="bignums">
+        <div><b id="st-min">0</b><small>MINUTES</small></div>
+        <div><b id="st-plays">0</b><small>PLAYS</small></div>
+        <div><b id="st-days">0</b><small>DAYS</small></div>
+      </div>
+      <p class="body" id="stats-empty" hidden>Nothing here yet. Play some music.</p>
+      <h2 class="section">TOP ARTISTS</h2>
+      <div id="st-artists"></div>
+      <h2 class="section">TOP SONGS</h2>
+      <div class="rows" id="st-songs"></div>
+      <p class="small">Counted on this phone. Use Setup → Transfer to bring in your PC plays.</p>
+    </section>
+
+    <section class="page" data-page="admin">
+      <div class="pagehead"><div class="label">SYSTEM · ADMIN</div><h1>ADMIN</h1></div>
+      <div class="card">
+        <div class="code">A1 · GITHUB</div>
+        <p class="small" id="gh-status"></p>
+        <div id="gh-connect">
+          <p class="small">Changes are saved in your public gist on GitHub. Make a token with only the "gist" permission, then paste it here. It stays on this phone.</p>
+          <a class="pill ghost small" id="gh-new" target="_blank" rel="noopener" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=S44%20MP%20phone">MAKE A TOKEN</a>
+          <form class="searchbar" id="gh-form">
+            <input class="field" id="gh-token" type="password" placeholder="paste the token" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button class="pill small" type="submit">SAVE</button>
+          </form>
+        </div>
+        <button class="pill ghost small" id="gh-forget" hidden>FORGET TOKEN</button>
+      </div>
+
+      <div class="card">
+        <div class="code">A2 · MEMBERS</div>
+        <p class="small" id="members-status"></p>
+        <div id="members"></div>
+        <h3 style="margin-top:14px">ADD SOMEONE</h3>
+        <p class="small">Nicknames only: the list is public.</p>
+        <form id="add-form">
+          <input class="field" id="add-id" inputmode="numeric" placeholder="Discord user ID" autocomplete="off">
+          <div class="searchbar">
+            <input class="field" id="add-name" placeholder="nickname" autocomplete="off">
+            <label class="check"><input type="checkbox" id="add-admin"> ADMIN</label>
+          </div>
+          <button class="pill wide" type="submit" id="add-btn">ADD</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="code">A3 · SHARED WITH EVERYONE</div>
+        <p class="small">Open one of your playlists and press PUBLISH to add it here.</p>
+        <div id="admin-shared"></div>
+      </div>
+
+      <div class="card">
+        <div class="code">A4 · NEW PC VERSION NOTICE</div>
+        <p class="small" id="upd-status"></p>
+        <form id="upd-form">
+          <input class="field" id="upd-ver" placeholder="version, like 0.3.0" autocomplete="off">
+          <input class="field" id="upd-url" placeholder="https:// download link" autocomplete="off" autocapitalize="off" style="margin-top:8px">
+          <input class="field" id="upd-note" placeholder="what's new (optional)" autocomplete="off" style="margin-top:8px">
+          <button class="pill wide" type="submit">POST NOTICE</button>
+        </form>
       </div>
     </section>
   </div>

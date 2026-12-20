@@ -2,6 +2,9 @@ import {
   BUILT_IN_ADMINS, GITHUB_OWNER, ACCESS_FILE, SHARED_FILE, DISCORD_APP_ID,
   isVideoId, parseTitle, parseDuration, formatTime, parseVideoId, parsePlaylistId, parseQueueLink,
   encodeShareCode, decodeShareCode, parseLrc, lyricIndexAt, pickLyrics, parseAccess, checkAccess, parseShared, shuffled,
+  encodeTransfer, decodeTransfer, mergeTransfer, transferSummary, hasTransfer,
+  UPDATE_FILE, GIST_DESCRIPTION, accessToJson, putAccess, removeAccess, sharedToJson, publishShared,
+  isSafeUrl, isVersion, updateToJson, parseUpdate, periodStart, buildStats, moveUpcoming,
 } from './lib.js';
 
 const CFG = window.S44_CONFIG || {};
@@ -104,6 +107,7 @@ function bindUser() {
     else if (k === 'userId') el.textContent = u?.id || '';
     else if (k === 'userRole') el.textContent = role === 'admin' ? 'ADMIN ACCESS' : 'MEMBER';
   });
+  $('admin-btn').hidden = role !== 'admin';
 }
 
 function startSignIn() {
@@ -164,7 +168,9 @@ async function readGist(id) {
   };
   const accessText = await text(g.files?.[ACCESS_FILE]);
   const sharedText = await text(g.files?.[SHARED_FILE]);
-  return { at: Date.now(), gistId: id, access: accessText ? parseAccess(accessText) : null, shared: sharedText ? parseShared(sharedText) : [] };
+  const updateText = await text(g.files?.[UPDATE_FILE]);
+  return { at: Date.now(), gistId: id, access: accessText ? parseAccess(accessText) : null, shared: sharedText ? parseShared(sharedText) : [],
+    update: updateText ? parseUpdate(updateText) : null };
 }
 
 /** Finds the admin's list (a public gist). Null when there is none yet. */
@@ -399,7 +405,11 @@ function onPlayerState(s) {
     errorRun = 0;
     fillFromPlayer();
   }
-  if (s === 0) { recordListen(true); next(true); }
+  if (s === 0) {
+    recordListen(true);
+    if (sleep.endOfSong) { stopForSleep(); return; }
+    next(true);
+  }
   renderDeck();
 }
 
@@ -443,6 +453,7 @@ setInterval(() => {
   }
   renderTime();
   syncLyrics();
+  if (sleep.at && Date.now() >= sleep.at) stopForSleep();
 }, 250);
 
 function recordListen(finished) {
@@ -607,6 +618,8 @@ function nav(page, push = true) {
   if (page === 'queue') renderQueue();
   if (page === 'lyrics') renderLyrics();
   if (page === 'setup') renderSetup();
+  if (page === 'stats') renderStats();
+  if (page === 'admin') { if (role !== 'admin') { nav('home', false); return; } renderAdmin(); }
 }
 
 function showIf(name, on) {
@@ -615,7 +628,9 @@ function showIf(name, on) {
 
 function rowHtml(t, i, opts = {}) {
   const cur = currentTrack()?.id === t.id && (opts.queueIndex === undefined || opts.queueIndex === Q.pos);
-  return `<div class="trk${cur ? ' current' : ''}" data-i="${i}">
+  const grip = opts.grip ? '<button class="grip" data-grip aria-label="Drag to move">≡</button>' : '';
+  const count = opts.count ? `<span class="count">${opts.count}×</span>` : '';
+  return `<div class="trk${cur ? ' current' : ''}" data-i="${i}">${grip}${count}
     <img class="thumb" loading="lazy" src="${thumb(t.id)}" alt="" onerror="this.style.visibility='hidden'">
     <div class="meta"><b>${esc(t.title)}</b><small>${esc(t.artist)}${isLiked(t.id) ? ' · ♥' : ''}</small></div>
     <span class="time">${t.dur ? formatTime(t.dur) : ''}</span>
@@ -626,7 +641,9 @@ function rowHtml(t, i, opts = {}) {
 function renderRows(containerId, kind, tracks, extra = {}) {
   rowCtx.set(containerId, { kind, tracks, ...extra });
   const offset = extra.offset || 0;
-  $(containerId).innerHTML = tracks.map((t, i) => rowHtml(t, i, kind === 'queue' ? { queueIndex: i + offset } : {})).join('');
+  $(containerId).innerHTML = tracks.map((t, i) => rowHtml(t, i, kind === 'queue'
+    ? { queueIndex: i + offset, grip: containerId === 'queue-rows' }
+    : { count: extra.counts?.[i] })).join('');
 }
 
 function markCurrent() {
@@ -733,6 +750,9 @@ function renderList() {
   $('list-glyph').textContent = { liked: '♥', history: '◷', shared: '⇪' }[l.kind] || '♫';
   $('list-save').hidden = l.kind !== 'shared';
   $('list-erase').hidden = !p;
+  const pub = $('list-publish');
+  pub.hidden = role !== 'admin' || !(p || s);
+  pub.textContent = s || (p && sharedLists().some(x => x.id === p.id)) ? 'UNPUBLISH' : 'PUBLISH';
   $('list-empty').hidden = tracks.length > 0;
   renderRows('list-rows', l.kind === 'playlist' || l.kind === 'liked' ? l.kind : 'list', tracks, { listId: l.id });
 }
@@ -745,6 +765,8 @@ function renderQueue() {
   const secs = up.reduce((a, t) => a + (t.dur || 0), 0);
   $('queue-head').textContent = up.length ? `NEXT UP · ${songs(up.length)} · ${Math.round(secs / 60)} MIN` : 'NEXT UP';
   $('queue-empty').hidden = up.length > 0;
+  $('queue-drag-hint').hidden = up.length < 2;
+  $('queue-sleep').textContent = sleepLabel();
   renderRows('queue-rows', 'queue', up, { offset: Q.pos + 1 });
 }
 
@@ -776,6 +798,7 @@ function renderDeck() {
   $('flag-rpt').classList.toggle('on', lib.repeat !== 'off');
   $('flag-rpt').textContent = lib.repeat === 'one' ? 'RPT 1' : 'RPT';
   $('flag-like').classList.toggle('on', !!t && isLiked(t.id));
+  $('flag-sleep').classList.toggle('on', !!(sleep.at || sleep.endOfSong));
   $('k-shuf').classList.toggle('on', lib.shuffle);
   $('k-rpt').classList.toggle('on', lib.repeat !== 'off');
   $('k-like').classList.toggle('on', !!t && isLiked(t.id));
@@ -898,6 +921,7 @@ async function doSearch(q) {
 }
 
 async function tryLoadShared(text) {
+  if (hasTransfer(text)) { await importTransfer(text); return true; }
   const code = await decodeShareCode(text);
   if (code) { addLoaded(code.name, code.tracks); return true; }
   const ids = parseQueueLink(text);
@@ -995,6 +1019,233 @@ function songMenu(ctx, i) {
   openSheet(t.title, t.artist, items);
 }
 
+
+// =====================================================================
+// Sleep timer
+// =====================================================================
+
+const sleep = { at: 0, endOfSong: false };
+
+function sleepLabel() {
+  if (sleep.endOfSong) return 'SLEEP: END OF SONG';
+  if (sleep.at) return `SLEEP: ${Math.max(1, Math.ceil((sleep.at - Date.now()) / 60000))} MIN`;
+  return 'SLEEP: OFF';
+}
+
+function setSleep(min) {
+  sleep.endOfSong = min === -1;
+  sleep.at = min > 0 ? Date.now() + min * 60000 : 0;
+  renderDeck(); renderQueue();
+  toast(min === 0 ? 'Sleep timer off' : min === -1 ? 'Music stops after this song' : `Music stops in ${min} minutes`);
+}
+
+function stopForSleep() {
+  sleep.at = 0;
+  sleep.endOfSong = false;
+  wantPlay = false;
+  if (playerReady && (ytState === 1 || ytState === 3)) player.pauseVideo();
+  renderDeck(); renderQueue();
+  toast('Sleep timer: music stopped. Good night.');
+}
+
+setInterval(() => { if (sleep.at && view.page === 'queue') $('queue-sleep').textContent = sleepLabel(); }, 20000);
+
+// =====================================================================
+// Library transfer
+// =====================================================================
+
+async function importTransfer(text) {
+  const d = await decodeTransfer(text);
+  if (!d) { toast('That transfer code is damaged. Copy it again.'); return; }
+  if (!confirm(`Add ${d.liked.length} liked songs, ${d.playlists.length} playlists and ${d.history.length} plays to this phone? Nothing here gets deleted.`)) return;
+  const sum = mergeTransfer(lib, d, newId);
+  save();
+  renderHome(); renderLibrary();
+  toast(transferSummary(sum));
+}
+
+// =====================================================================
+// Stats
+// =====================================================================
+
+let statsPeriod = 'month';
+
+function renderStats() {
+  document.querySelectorAll('#stats-period button').forEach(b => b.classList.toggle('on', b.dataset.period === statsPeriod));
+  const st = buildStats(lib.history, periodStart(statsPeriod));
+  $('st-min').textContent = st.minutes.toLocaleString();
+  $('st-plays').textContent = st.plays.toLocaleString();
+  $('st-days').textContent = st.days;
+  $('stats-empty').hidden = st.plays > 0;
+  const max = st.artists[0]?.plays || 1;
+  $('st-artists').innerHTML = st.artists.map(a => `<div class="bar"><span>${esc(a.name)}</span><i style="width:${Math.max(4, a.plays / max * 120)}px"></i><small>${a.plays} · ${a.minutes} min</small></div>`).join('');
+  const list = st.songs.map(x => ({ id: x.id, title: x.title, artist: x.artist, dur: lib.liked.find(t => t.id === x.id)?.dur || 0 }));
+  renderRows('st-songs', 'home', list, { counts: st.songs.map(x => x.plays) });
+}
+
+// =====================================================================
+// Admin (same gist and file formats as the Windows Admin tab)
+// =====================================================================
+
+const GH_KEY = 's44.ghToken';
+const ghToken = () => localStorage.getItem(GH_KEY) || '';
+let adminBusy = false;
+
+async function gh(method, path, token, body) {
+  const r = await fetch(`https://api.github.com${path}`, {
+    method,
+    headers: Object.assign({ Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      token ? { Authorization: `Bearer ${token}` } : {}, body ? { 'Content-Type': 'application/json' } : {}),
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.ok) return r.json();
+  const text = await r.text().catch(() => '');
+  if (r.status === 401) throw new Error('GitHub didn\'t accept the token. Make a new one with the "gist" permission.');
+  if (r.status === 403 && /rate limit/i.test(text)) throw new Error("GitHub's hourly limit was hit. Try again later.");
+  if (r.status === 403 || r.status === 404) throw new Error('The token can\'t write gists. It needs the "gist" permission.');
+  throw new Error(`GitHub answered ${r.status}.`);
+}
+
+async function checkToken(token) {
+  const me = await gh('GET', '/user', token);
+  if (String(me.login).toLowerCase() !== GITHUB_OWNER.toLowerCase())
+    throw new Error(`That token belongs to GitHub account "${me.login}". Use a token from "${GITHUB_OWNER}".`);
+}
+
+/** Reads the newest copy, applies the change, writes only the files that changed. */
+async function editGist(change, done) {
+  const token = ghToken();
+  if (!token) { toast('Connect GitHub first (A1).'); return false; }
+  if (adminBusy) return false;
+  adminBusy = true;
+  renderAdmin();
+  try {
+    await checkToken(token);
+    const fresh = await fetchOnline().catch(() => null);
+    const state = {
+      access: structuredClone(fresh?.access || online?.access || { admins: BUILT_IN_ADMINS.map(id => ({ id, name: 'Admin' })), allowed: [] }),
+      shared: structuredClone(fresh?.shared || online?.shared || []),
+    };
+    const files = change(state);
+    const gistId = fresh?.gistId || online?.gistId || null;
+    const body = { description: GIST_DESCRIPTION, files: {} };
+    if (files.access || !gistId) body.files[ACCESS_FILE] = { content: accessToJson(state.access) };
+    if (files.shared) body.files[SHARED_FILE] = { content: sharedToJson(state.shared) };
+    if (files.update) body.files[UPDATE_FILE] = { content: files.update };
+    let id = gistId;
+    if (gistId) await gh('PATCH', `/gists/${encodeURIComponent(gistId)}`, token, body);
+    else id = (await gh('POST', '/gists', token, Object.assign(body, { public: true }))).id;
+    online = { at: Date.now(), gistId: id, access: state.access, shared: state.shared,
+      update: files.update ? parseUpdate(files.update) : (fresh?.update ?? online?.update ?? null) };
+    writeJson(ACCESS_KEY, online);
+    toast(done);
+    return true;
+  } catch (e) {
+    toast(e instanceof TypeError ? "Couldn't reach GitHub. Check your internet connection." : e.message);
+    return false;
+  } finally {
+    adminBusy = false;
+    renderAdmin(); renderHome(); renderLibrary();
+    if (view.page === 'list') renderList();
+  }
+}
+
+function renderAdmin() {
+  if (role !== 'admin') return;
+  const has = !!ghToken();
+  $('gh-status').textContent = has ? 'Connected. Changes save straight to the list.' : 'Not connected yet.';
+  $('gh-connect').hidden = has;
+  $('gh-forget').hidden = !has;
+  const acc = online?.access;
+  $('members-status').textContent = online?.gistId
+    ? `Live list · ${(acc?.admins.length || 0) + (acc?.allowed.length || 0)} people. Members get changes when they reopen S44.`
+    : 'No online list yet. Adding someone creates it.';
+  const me = auth?.user?.id;
+  const people = [
+    ...BUILT_IN_ADMINS.filter(id => !acc?.admins.some(a => a.id === id)).map(id => ({ id, name: 'Admin', admin: true, builtIn: true })),
+    ...(acc?.admins || []).map(e => ({ ...e, admin: true, builtIn: BUILT_IN_ADMINS.includes(e.id) })),
+    ...(acc?.allowed || []).map(e => ({ ...e, admin: false })),
+  ];
+  $('members').innerHTML = people.map(p => `<div class="member">
+      <div class="meta"><b>${esc(p.name || 'Member')}${p.id === me ? ' (you)' : ''}</b><small>${esc(p.id)}</small></div>
+      <span class="tag${p.admin ? ' admin' : ''}">${p.builtIn ? 'BUILT-IN' : p.admin ? 'ADMIN' : 'MEMBER'}</span>
+      <button data-remove="${esc(p.id)}" data-name="${esc(p.name || 'Member')}" aria-label="Remove" ${p.builtIn || p.id === me || adminBusy ? 'disabled' : ''}>✕</button>
+    </div>`).join('');
+  $('add-btn').disabled = adminBusy;
+  $('add-btn').textContent = adminBusy ? 'SAVING…' : 'ADD';
+  const shared = sharedLists();
+  $('admin-shared').innerHTML = shared.length ? shared.map(x => `<div class="member">
+      <div class="meta"><b>${esc(x.name)}</b><small>${songs(x.tracks.length)} · by ${esc(x.by || 'admin')}</small></div>
+      <button data-unpublish="${esc(x.id)}" aria-label="Unpublish" ${adminBusy ? 'disabled' : ''}>✕</button></div>`).join('')
+    : '<p class="small">Nothing shared yet.</p>';
+  const u = online?.update;
+  $('upd-status').textContent = u ? `Posted: ${u.version} · ${u.url}` : 'Nothing posted. Everyone on an older PC version will see your link.';
+}
+
+const myNickname = () => [...(online?.access?.admins || []), ...(online?.access?.allowed || [])].find(e => e.id === auth?.user?.id)?.name || 'Admin';
+
+async function togglePublish() {
+  const l = view.list;
+  if (role !== 'admin' || !l) return;
+  if (l.kind === 'shared') {
+    const s = sharedLists().find(x => x.id === l.id);
+    if (!s || !confirm(`Take "${s.name}" down for everyone?`)) return;
+    if (await editGist(st => { st.shared = st.shared.filter(x => x.id !== s.id); return { shared: true }; }, `"${s.name}" was taken down.`)) nav('library');
+    return;
+  }
+  const p = lib.playlists.find(x => x.id === l.id);
+  if (!p) return;
+  if (sharedLists().some(x => x.id === p.id)) {
+    await editGist(st => { st.shared = st.shared.filter(x => x.id !== p.id); return { shared: true }; }, `"${p.name}" is no longer shared.`);
+    return;
+  }
+  if (!p.tracks.length) { toast('Add some songs first.'); return; }
+  if (!confirm(`Publish "${p.name}" for every S44 member? It goes in a public GitHub gist, so anyone with the link can see the song list.`)) return;
+  const by = myNickname();
+  await editGist(st => { st.shared = publishShared(st.shared, p, by); return { shared: true }; }, `"${p.name}" is shared with everyone.`);
+}
+
+// =====================================================================
+// Queue drag (hold ≡)
+// =====================================================================
+
+function wireQueueDrag() {
+  const box = $('queue-rows');
+  let drag = null;
+  box.addEventListener('pointerdown', e => {
+    const grip = e.target.closest('[data-grip]');
+    if (!grip) return;
+    const row = grip.closest('.trk');
+    const rows = [...box.querySelectorAll('.trk')];
+    drag = { row, from: rows.indexOf(row), to: rows.indexOf(row), startY: e.clientY, h: row.offsetHeight, count: rows.length, rows };
+    row.classList.add('dragging');
+    grip.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  box.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dy = e.clientY - drag.startY;
+    drag.row.style.transform = `translateY(${dy}px)`;
+    drag.to = Math.max(0, Math.min(drag.count - 1, drag.from + Math.round(dy / drag.h)));
+    drag.rows.forEach((r, i) => {
+      if (r === drag.row) return;
+      const shift = drag.from < drag.to && i > drag.from && i <= drag.to ? -drag.h : drag.from > drag.to && i >= drag.to && i < drag.from ? drag.h : 0;
+      r.style.transform = shift ? `translateY(${shift}px)` : '';
+    });
+  });
+  const end = () => {
+    if (!drag) return;
+    const { from, to } = drag;
+    drag.rows.forEach(r => { r.style.transform = ''; r.classList.remove('dragging'); });
+    drag = null;
+    const base = Q.pos + 1;
+    if (moveUpcoming(Q.items, Q.pos, base + from, base + to)) save();
+    renderQueue();
+  };
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', end);
+}
+
 // =====================================================================
 // Wiring
 // =====================================================================
@@ -1003,6 +1254,7 @@ function onRowsClick(e) {
   const container = e.currentTarget;
   const ctx = rowCtx.get(container.id);
   if (!ctx) return;
+  if (e.target.closest('[data-grip]')) return;
   const more = e.target.closest('[data-more]');
   if (more) { songMenu(ctx, +more.dataset.more); return; }
   const row = e.target.closest('.trk');
@@ -1127,6 +1379,77 @@ function wire() {
   };
   $('setup-signout').onclick = signOut;
   $('setup-clear-cache').onclick = () => { for (const k of Object.keys(searchCache)) delete searchCache[k]; writeJson(CACHE_KEY, searchCache); toast('Search cache cleared.'); };
+
+  // Sleep timer
+  $('queue-sleep').onclick = () => openSheet('Sleep timer', sleepLabel(), [
+    ...[15, 30, 45, 60].map(m => ({ label: m === 60 ? '1 hour' : `${m} minutes`, run: () => setSleep(m) })),
+    { label: 'End of this song', run: () => setSleep(-1) },
+    { label: 'Off', run: () => setSleep(0) },
+  ]);
+  wireQueueDrag();
+
+  // Transfer
+  $('transfer-copy').onclick = async () => {
+    const code = await encodeTransfer(lib);
+    copyText(code, `Library copied (${Math.ceil(code.length / 1024)} KB). Paste it into S44 on your PC: SETUP → M6.`);
+  };
+  $('transfer-form').onsubmit = async e => {
+    e.preventDefault();
+    const v = $('transfer-in').value;
+    if (!hasTransfer(v)) { toast('Paste a transfer code. It starts with S44LIB1:'); return; }
+    await importTransfer(v);
+    $('transfer-in').value = '';
+  };
+
+  // Stats
+  $('stats-period').onclick = e => {
+    const b = e.target.closest('[data-period]');
+    if (b) { statsPeriod = b.dataset.period; renderStats(); }
+  };
+
+  // Admin
+  $('list-publish').onclick = togglePublish;
+  $('gh-form').onsubmit = async e => {
+    e.preventDefault();
+    const t = $('gh-token').value.trim();
+    if (t.length < 20) { toast("That doesn't look like a GitHub token."); return; }
+    try { await checkToken(t); }
+    catch (err) { toast(err instanceof TypeError ? "Couldn't reach GitHub." : err.message); return; }
+    localStorage.setItem(GH_KEY, t);
+    $('gh-token').value = '';
+    renderAdmin();
+    toast('GitHub connected on this phone.');
+  };
+  $('gh-forget').onclick = () => { localStorage.removeItem(GH_KEY); renderAdmin(); toast('Token removed from this phone.'); };
+  $('add-id').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, ''); });
+  $('add-form').onsubmit = async e => {
+    e.preventDefault();
+    const id = $('add-id').value.trim(), name = $('add-name').value.trim() || 'Member', admin = $('add-admin').checked;
+    if (!/^\d{15,21}$/.test(id)) { toast('Paste a Discord user ID (17 to 20 digits).'); return; }
+    const ok = await editGist(st => { putAccess(st.access, id, name, admin); return { access: true }; }, `${name} can get in now (when they reopen S44).`);
+    if (ok) { $('add-id').value = ''; $('add-name').value = ''; $('add-admin').checked = false; }
+  };
+  $('members').onclick = async e => {
+    const b = e.target.closest('[data-remove]');
+    if (!b || b.disabled) return;
+    if (!confirm(`Remove ${b.dataset.name} (${b.dataset.remove}) from S44?`)) return;
+    await editGist(st => { removeAccess(st.access, b.dataset.remove); return { access: true }; }, `${b.dataset.name} was removed.`);
+  };
+  $('admin-shared').onclick = async e => {
+    const b = e.target.closest('[data-unpublish]');
+    if (!b || b.disabled) return;
+    const s = sharedLists().find(x => x.id === b.dataset.unpublish);
+    if (!s || !confirm(`Take "${s.name}" down for everyone?`)) return;
+    await editGist(st => { st.shared = st.shared.filter(x => x.id !== s.id); return { shared: true }; }, `"${s.name}" was taken down.`);
+  };
+  $('upd-form').onsubmit = async e => {
+    e.preventDefault();
+    const v = $('upd-ver').value.trim(), u = $('upd-url').value.trim(), n = $('upd-note').value;
+    if (!isVersion(v)) { toast('Version should look like 0.3.0.'); return; }
+    if (!isSafeUrl(u)) { toast('The download link must start with https://'); return; }
+    if (!online?.gistId) { toast('Add someone once first, so there is a list to post into.'); return; }
+    await editGist(() => ({ update: updateToJson(v, u, n) }), `Posted. PCs on an older version will show ${v} on their next start.`);
+  };
 
   $('sheet-bg').onclick = closeSheet;
   $('sheet-cancel').onclick = closeSheet;
